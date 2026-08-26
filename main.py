@@ -23,8 +23,8 @@ def main2(nickname):
         main2(nickname)
     elif vibor == "4":
         main1()
-    else:
-        main2(nickname)
+
+    main2(nickname)
 
 
 
