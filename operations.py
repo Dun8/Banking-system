@@ -1,8 +1,10 @@
 from db import get_connection
-from passlib.hash import bcrypt
+import bcrypt
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 import uvicorn
+from psycopg2 import errors
+
 
 conn = get_connection()
 cursor = conn.cursor()
@@ -139,7 +141,7 @@ def create_account(data: create_account):
     if cursor.fetchone():
         raise HTTPException(status_code=400, detail="Такая почта уже занята")
 
-    hashed_password = bcrypt.hash(data.password)
+    hashed_password = bcrypt.hashpw(data.password.encode('utf-8'), bcrypt.gensalt())
 
     try:
         cursor.execute(
@@ -147,7 +149,7 @@ def create_account(data: create_account):
             (data.nickname, data.email, hashed_password, )
         )
         conn.commit()
-    except pg_errors.UniqueViolation:
+    except errors.UniqueViolation:
         conn.rollback()
         raise HTTPException(status_code=400, detail="Такое имя или почта уже заняты")
     except HTTPException:
