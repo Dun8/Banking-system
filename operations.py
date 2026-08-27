@@ -1,7 +1,7 @@
 from db import get_connection
-import bcrypt
+from passlib.hash import bcrypt
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 import uvicorn
 
 conn = get_connection()
@@ -13,21 +13,29 @@ class history(BaseModel):
     nickname: str
 
 class perevodrequest(BaseModel):
-    skiki: float
-    komy: str
+    sum: float
+    to_whom: str
+
+class create_account(BaseModel):
+    nickname: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{2,15}$")
+    email: str = Field(pattern = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
+    password: str = Field(pattern = r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&_])[A-Za-z\d@$!%*?&_]{8,30}$")
 
 def give_nickname(nickname):
     cursor.execute('SELECT id FROM pol WHERE nickname = %s', (nickname,))
     row = cursor.fetchone()
     return row[0] if row else None
 
-
 @app.get("/{nickname}/history")
 def history(nickname):
     user_id = give_nickname(nickname)
     if user_id is None:
         raise HTTPException(status_code=400, detail="Пользователь отсутствует")
-
+    cursor.execute('SELECT otprav_id, poluch_id FROM perevodi')
+    row = cursor.fetchall()
+    if user_id not in row:
+        print(row)
+        return []
     try:
         cursor.execute(
             'SELECT skiki, datetime, otprav_id, poluch_id FROM perevodi WHERE otprav_id = %s OR poluch_id = %s', (user_id, user_id, )
@@ -48,6 +56,7 @@ def history(nickname):
                 "sum": skiki,
                 "datetime": dt,
             })
+            return result
     except HTTPException:
         raise
     except Exception:
@@ -57,27 +66,27 @@ def history(nickname):
 
 
 
+
+
 @app.post("/{nickname}/perevod")
 def perevod(nickname: str, data: perevodrequest):
-    if data.skiki <= 0:
+    if data.sum <= 0:
         raise HTTPException(status_code=400, detail="Сумма перевода должна быть положительной")
-    if nickname == data.komy:
+    if nickname == data.to_whom:
         raise HTTPException(status_code=400, detail="Нельзя переводить самому себе")
 
     try:
         sender_id = give_nickname(nickname)
         if sender_id is None:
             raise HTTPException(status_code=400, detail="Отправитель отсутствует")
-        receiver_id = give_nickname(data.komy)
+
+        receiver_id = give_nickname(data.to_whom)
         if receiver_id is None:
             raise HTTPException(status_code=400, detail="Получатель отсутствует")
 
-        if sender_id is None or receiver_id is None:
-            raise HTTPException(status_code=404, detail="Пользователь не найден")
-
         cursor.execute(
             'UPDATE pol SET balance = balance - %s WHERE id = %s AND balance >= %s',
-            (data.skiki, sender_id, data.skiki, )
+            (data.sum, sender_id, data.sum,)
         )
         if cursor.rowcount == 0:
             conn.rollback()
@@ -85,12 +94,12 @@ def perevod(nickname: str, data: perevodrequest):
 
         cursor.execute(
             'UPDATE pol SET balance = balance + %s WHERE id = %s',
-            (data.skiki, receiver_id, )
+            (data.sum, receiver_id,)
         )
 
         cursor.execute(
             'INSERT INTO perevodi (otprav_id, poluch_id, skiki) VALUES (%s, %s, %s)',
-            (sender_id, receiver_id, data.skiki, )
+            (sender_id, receiver_id, data.sum,)
         )
 
         conn.commit()
@@ -106,17 +115,48 @@ def information_for_perevodi():
     cursor.execute('SELECT nickname FROM pol')
     return cursor.fetchall()
 
-def balance(nickname):
-    cursor.execute('SELECT balance FROM pol WHERE nickname = %s', (nickname, ))
+@app.get("/{nickname}/balance")
+def balance(nickname: str):
+    user_id = give_nickname(nickname)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="Пользователь отсутствует")
+    try:
+        cursor.execute('SELECT balance FROM pol WHERE nickname = %s', (nickname, ))
+    except HTTPException:
+        raise
+    except Exception:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail="Ошибка при запросе")
     return cursor.fetchone()
 
-def create_account(nickname, email, password):
-    cursor.execute(
-        'INSERT INTO pol (nickname, email, password, balance) VALUES (%s, %s, %s, 0)',
-        (nickname, email, password, )
-    )
+@app.post('/create_account')
+def create_account(data: create_account):
+    cursor.execute('SELECT 1 FROM pol WHERE nickname = %s', (data.nickname,))
+    if cursor.fetchone():
+        raise HTTPException(status_code=400, detail="Такое имя уже занято")
 
-    conn.commit()
+    cursor.execute('SELECT 1 FROM pol WHERE email = %s', (data.email,))
+    if cursor.fetchone():
+        raise HTTPException(status_code=400, detail="Такая почта уже занята")
+
+    hashed_password = bcrypt.hash(data.password)
+
+    try:
+        cursor.execute(
+            'INSERT INTO pol (nickname, email, password, balance) VALUES (%s, %s, %s, 0)',
+            (data.nickname, data.email, hashed_password, )
+        )
+        conn.commit()
+    except pg_errors.UniqueViolation:
+        conn.rollback()
+        raise HTTPException(status_code=400, detail="Такое имя или почта уже заняты")
+    except HTTPException:
+        raise
+    except Exception:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail="Ошибка при запросе")
+
+
 
 def login_account(nickname, password):
     cursor.execute(
