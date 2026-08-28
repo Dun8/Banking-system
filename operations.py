@@ -174,10 +174,10 @@ def create_account(data: create_account):
         raise HTTPException(status_code=500, detail="Ошибка при запросе")
 
 
-
+@app.post("/login")
 def login_account(nickname: str, password: str):
     ma = 5
-    bs = 15
+    bs = 15 * 60
     attempts_key = f"login_attempts:{nickname}"
     block_key = f"login_blocked:{nickname}"
 
@@ -188,19 +188,24 @@ def login_account(nickname: str, password: str):
             detail=f"Слишком много попыток. Попробуйте через {ttl // 60 + 1} мин."
         )
 
-
     if give_nickname(nickname) is None:
         raise HTTPException(status_code=400, detail="Аккаунт не найден")
-    
+
     try:
         cursor.execute(
             'SELECT password FROM pol WHERE nickname = %s',
-            (nickname, )
+            (nickname,)
         )
+        row = cursor.fetchone()
     except Exception:
         raise HTTPException(status_code=500, detail="Ошибка при запросе")
 
-    if bcrypt.checkpw(password.encode(), cursor.fetchone()[0].encode()) != password:
+    if row is None:
+        raise HTTPException(status_code=400, detail="Аккаунт не найден")
+
+    stored_hash = row[0]
+
+    if not bcrypt.checkpw(password.encode(), stored_hash.encode()):
         attempts = r.incr(attempts_key)
         if attempts == 1:
             r.expire(attempts_key, bs)
@@ -214,7 +219,7 @@ def login_account(nickname: str, password: str):
             )
 
         raise HTTPException(status_code=400, detail="Неправильный пароль")
-    
+
     r.delete(attempts_key)
     r.delete(block_key)
 
