@@ -1,8 +1,8 @@
 from db import get_connection, r
 import bcrypt, uvicorn, redis
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, ValidationError
-import uvicorn
+from pydantic import BaseModel, Field, ValidationError, field_validator
+import uvicorn, re
 from psycopg2 import errors
 
 
@@ -20,9 +20,24 @@ class perevodrequest(BaseModel):
 
 class create_account(BaseModel):
     nickname: str = Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_]{2,15}$")
-    email: str = Field(pattern = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
-    password: str = Field(pattern = r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&_])[A-Za-z\d@$!%*?&_]{8,30}$")
+    email: str = Field(pattern=r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
+    password: str = Field(min_length=8, max_length=30)
 
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not re.fullmatch(r"[A-Za-z\d@$!%*?&_]+", value):
+            raise ValueError("Пароль содержит недопустимые символы. Разрешены: буквы, цифры, @$!%*?&_")
+        if not re.search(r"[a-z]", value):
+            raise ValueError("Пароль должен содержать хотя бы одну строчную букву")
+        if not re.search(r"[A-Z]", value):
+            raise ValueError("Пароль должен содержать хотя бы одну заглавную букву")
+        if not re.search(r"\d", value):
+            raise ValueError("Пароль должен содержать хотя бы одну цифру")
+        if not re.search(r"[@$!%*?&_]", value):
+            raise ValueError("Пароль должен содержать хотя бы один спецсимвол (@$!%*?&_)")
+        return value
+    
 def give_nickname(nickname):
     cursor.execute('SELECT id FROM pol WHERE nickname = %s', (nickname,))
     row = cursor.fetchone()
