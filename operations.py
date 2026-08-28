@@ -1,5 +1,5 @@
-from db import get_connection
-import bcrypt
+from db import get_connection, r
+import bcrypt, uvicorn, redis
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 import uvicorn
@@ -160,13 +160,50 @@ def create_account(data: create_account):
 
 
 
-def login_account(nickname, password):
-    cursor.execute(
-        'SELECT password FROM pol WHERE nickname = %s',
-        (nickname, )
-    )
+def login_account(nickname: str, password: str):
+    ma = 5
+    bs = 15
+    attempts_key = f"login_attempts:{nickname}"
+    block_key = f"login_blocked:{nickname}"
 
-    return bcrypt.checkpw(password.encode(), cursor.fetchone()[0].encode())
+    if r.exists(block_key):
+        ttl = r.ttl(block_key)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Слишком много попыток. Попробуйте через {ttl // 60 + 1} мин."
+        )
+
+
+    if give_nickname(nickname) is None:
+        raise HTTPException(status_code=400, detail="Аккаунт не найден")
+    
+    try:
+        cursor.execute(
+            'SELECT password FROM pol WHERE nickname = %s',
+            (nickname, )
+        )
+    except Exception:
+        raise HTTPException(status_code=500, detail="Ошибка при запросе")
+
+    if bcrypt.checkpw(password.encode(), cursor.fetchone()[0].encode()) != password:
+        attempts = r.incr(attempts_key)
+        if attempts == 1:
+            r.expire(attempts_key, bs)
+
+        if attempts >= ma:
+            r.setex(block_key, bs, "1")
+            r.delete(attempts_key)
+            raise HTTPException(
+                status_code=429,
+                detail=f"Слишком много попыток. Аккаунт заблокирован на {bs // 60} мин."
+            )
+
+        raise HTTPException(status_code=400, detail="Неправильный пароль")
+    
+    r.delete(attempts_key)
+    r.delete(block_key)
+
+    return True
 
 
 

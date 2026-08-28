@@ -1,6 +1,7 @@
 import psycopg2
 from dotenv import load_dotenv
 import os
+import redis
 
 load_dotenv()
 
@@ -13,3 +14,5 @@ def get_connection():
         password=os.getenv("DB_PASSWORD")
     )
     return conn
+
+r = redis.Redis(host=os.getenv("REDIS_HOST", "localhost"), port=6379, decode_responses=True)
