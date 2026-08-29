@@ -80,11 +80,6 @@ def history(nickname):
         conn.rollback()
         raise HTTPException(status_code=500, detail="Ошибка при выполнении запроса")
 
-
-
-
-
-
 @app.post("/{nickname}/perevod")
 def perevod(nickname: str, data: perevodrequest):
     if data.sum <= 0:
@@ -127,10 +122,6 @@ def perevod(nickname: str, data: perevodrequest):
     except Exception:
         conn.rollback()
         raise HTTPException(status_code=500, detail="Ошибка при выполнении перевода")
-
-def information_for_perevodi():
-    cursor.execute('SELECT nickname FROM pol')
-    return cursor.fetchall()
 
 @app.get("/{nickname}/balance")
 def balance(nickname: str):
