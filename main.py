@@ -1,8 +1,7 @@
 from db import get_connection, r
-import bcrypt, uvicorn, redis
+import bcrypt, uvicorn, re
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ValidationError, field_validator
-import uvicorn, re
 from psycopg2 import errors
 
 
